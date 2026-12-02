@@ -16,7 +16,7 @@
 // sealed gate (1–1000 characters) accepts it; the guard below fails
 // loudly if a future edit ever breaks that cap again.
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 const OUTPUT_DIR = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
 
@@ -36,5 +36,21 @@ if (entry.length < 1 || entry.length > 1000 || entry.trim().length === 0) {
   throw new Error(`entry must be 1-1000 characters, got ${entry.length}`);
 }
 
+// Format gate: the entry must be valid UTF-8, not just any JS string.
+// A lone surrogate would survive the length check above yet fail the
+// gate's UTF-8 requirement, so round-trip it through a fatal decoder.
+const entryBytes = new TextEncoder().encode(entry);
+if (new TextDecoder("utf-8", { fatal: true }).decode(entryBytes) !== entry) {
+  throw new Error("entry is not valid UTF-8 text");
+}
+
 mkdirSync(OUTPUT_DIR, { recursive: true });
 writeFileSync(`${OUTPUT_DIR}/entry.txt`, entry);
+
+// Post-write verification: read the file back and refuse to finish
+// unless it is byte-identical to the entry we just gated, so a partial
+// write or an encoding surprise can never silently ship a broken entry.
+const written = readFileSync(`${OUTPUT_DIR}/entry.txt`, "utf8");
+if (written !== entry || Buffer.byteLength(written, "utf8") !== entryBytes.length) {
+  throw new Error("entry.txt on disk does not match the gated entry");
+}
